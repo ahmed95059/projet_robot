@@ -92,6 +92,21 @@ static void suivre_mur_gauche(void)
     }
 }
 
+static void centrer_dans_couloir(void)
+{
+    /* Pour les GP2D120, une valeur plus haute indique un mur plus proche
+       dans la plage de mesure. Accelere la roue du cote du mur proche. */
+    int ecart = (int)mesures.ir_gauche - (int)mesures.ir_droit;
+    int correction = 0;
+
+    if (ecart > (int)IR_ZONE_MORTE)
+        correction = PWM_CORRECTION;
+    else if (ecart < -(int)IR_ZONE_MORTE)
+        correction = -PWM_CORRECTION;
+
+    commande_moteurs(PWM_AVANCE + correction, PWM_AVANCE - correction);
+}
+
 static void naviguer(uint16_t maintenant)
 {
     uint8_t gauche_ouverte, droite_ouverte, axe_aligne;
@@ -189,6 +204,11 @@ static void traiter_course(uint16_t maintenant)
         arret_final(TROU);
     } else if (mesures.arrivee) {
         arret_final(ARRIVEE);
+    } else if (ESSAI_COULOIR_IR_SL) {
+        if ((uint16_t)(maintenant - debut_course) >= COULOIR_MAX_MS)
+            arret_final(FIN_ESSAI);
+        else
+            centrer_dans_couloir();
     } else if (mesures.etat_us == US_DEFAUT ||
                (mesures.etat_us != US_INCONNU &&
                 (uint16_t)(maintenant - mesures.date_us) >= 125u)) {

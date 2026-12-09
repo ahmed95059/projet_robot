@@ -22,15 +22,17 @@ void capteurs_init(void)
 {
     P1SEL &= ~(ENTREES_ADC | TRIG | ECHO);
     P1SEL2 &= ~(ENTREES_ADC | TRIG | ECHO);
-    P1DIR &= ~(ENTREES_ADC | ECHO);
+    P1DIR &= ~(ENTREES_ADC | TRIG | ECHO);
     P1REN &= ~(ENTREES_ADC | TRIG | ECHO);
     ADC10AE0 = ENTREES_ADC;
     ADC10CTL0 = SREF_0 | ADC10SHT_3 | ADC10ON;
 
-    P1OUT &= ~TRIG;
-    P1DIR |= TRIG;
-    P1SEL |= ECHO;             /* P1.2 = TA0.CCI1A */
-    dernier_tir = (uint16_t)(0u - PERIODE_US_MS);
+    if (!ESSAI_COULOIR_IR_SL) {
+        P1OUT &= ~TRIG;
+        P1DIR |= TRIG;
+        P1SEL |= ECHO;         /* P1.2 = TA0.CCI1A */
+        dernier_tir = (uint16_t)(0u - PERIODE_US_MS);
+    }
 }
 
 static int lire_adc(unsigned int canal, volatile uint16_t *valeur)
@@ -124,7 +126,8 @@ void capteurs_actualiser(uint16_t maintenant)
     }
     mesures.arrivee = (lectures_lumiere >= 16u);
 #endif
-    actualiser_ultrason(maintenant);
+    if (!ESSAI_COULOIR_IR_SL)
+        actualiser_ultrason(maintenant);
 }
 
 #pragma vector=TIMER0_A1_VECTOR

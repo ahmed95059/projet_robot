@@ -1,4 +1,27 @@
-# Projet robot SAM · essai piste
+# Projet robot SAM · essai couloir IR + SL
+
+## Faire un passage sur la piste
+
+Le réglage livré `ESSAI_COULOIR_IR_SL = 1` utilise les deux IR latéraux
+(gauche P1.7, droit P1.6) et le suiveur gauche P1.4. L’ultrason peut rester
+débranché. Le suiveur droit peut être activé après réglage de ses références.
+Ce mode s'arrête sur le scotch ou après 5 secondes.
+
+1. Chargez les trois fichiers C et les trois en-têtes dans un projet CCS
+   MSP430G2553. Gardez `ESSAI_MOTEURS_SEUL = 0`.
+2. Préparez un couloir droit sur sol plein, dégagé, avec une bande de scotch
+   blanc en travers pour simuler le bord du trou. Placez les optiques latérales
+   à au moins 4 cm des murs, à portée et tournées vers les parois.
+3. Posez le robot au milieu, face au couloir, près de la bande avec de la
+   distance pour freiner. Lancez le programme, puis appuyez une seule fois
+   sur le bouton utilisateur (P1.3). Le robot corrige son trajet et doit
+   s'arrêter quand le SL détecte le scotch. `cause_arret` vaut alors `TROU`.
+   `FIN_ESSAI` indique l’arrêt au bout des 5 secondes.
+
+Les références SL gauche livrées sont 1014 (sol) et 50 (scotch). Reportez
+dans `config.h` les valeurs déjà relevées si elles sont différentes.
+Les sections suivantes décrivent le mode labyrinthe complet, disponible
+avec `ESSAI_COULOIR_IR_SL = 0` et le SRF05 raccordé.
 
 Programme C pour le **MSP430G2553 avec la SAM Board v3**. Le robot attend le
 bouton utilisateur, avance en suivant le mur gauche et choisit ses virages.

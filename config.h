@@ -3,6 +3,8 @@
 
 /* Reglages de piste. Les seuils IR et US sont des points de depart. */
 #define ESSAI_MOTEURS_SEUL 0     /* 1 = avance 1 s, roues soulevees */
+#define ESSAI_COULOIR_IR_SL 1   /* 1 = deux IR lateraux + arret au scotch */
+#define COULOIR_MAX_MS 5000u   /* Plafond de l'essai sur sol plein */
 #define SL_DROIT_ACTIF 0
 #define LUMIERE_ACTIVE 0
 
