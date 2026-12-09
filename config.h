@@ -3,8 +3,11 @@
 
 /* Reglages de piste. Les seuils IR et US sont des points de depart. */
 #define ESSAI_MOTEURS_SEUL 0     /* 1 = avance 1 s, roues soulevees */
-#define ESSAI_COULOIR_IR_SL 1   /* 1 = deux IR lateraux + arret au scotch */
-#define COULOIR_MAX_MS 5000u   /* Plafond de l'essai sur sol plein */
+#define ESSAI_COULOIR_IR_SL 1   /* 1 = piste IR et SL sans ultrason */
+#define IR_AVANT_ACTIF 0         /* 1 = troisieme IR sur P1.0, virages sans US */
+#define IR_AVANT_SEUIL 0u        /* Mesurer a la distance de freinage */
+#define DEMI_TOUR_TROU 0         /* Activer apres un essai d'arret au scotch */
+#define PAUSE_FREIN_TROU_MS 120u
 #define SL_DROIT_ACTIF 0
 #define LUMIERE_ACTIVE 0
 
@@ -36,7 +39,11 @@
 #define ATTENTE_OBSTACLE_MS 250u
 #define OUVERTURE_CONFIRMATION_MS 90u
 #define PIVOT_MAX_MS 1800u
-#define COURSE_MAX_MS 58000u     /* Marge provisoire a verifier au chrono */
+#define COURSE_MAX_MS (ESSAI_COULOIR_IR_SL ? 60000u : 58000u)
+
+#if IR_AVANT_ACTIF && (IR_AVANT_SEUIL == 0 || IR_AVANT_SEUIL >= 1023)
+#error "Mesurer le seuil de l'IR avant avant de l'activer"
+#endif
 
 #if SL_DROIT_ACTIF && (SL_DROIT_SOL == SL_DROIT_BLANC)
 #error "Mesurer les references du SL droit avant de l'activer"

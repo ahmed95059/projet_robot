@@ -8,7 +8,7 @@ typedef enum {
 } EtatUltrason;
 
 typedef struct {
-    uint16_t ir_gauche, ir_droit;
+    uint16_t ir_gauche, ir_droit, ir_avant;
     uint16_t sl_gauche, sl_droit, lumiere;
     uint16_t distance_cm, date_us;
     EtatUltrason etat_us;

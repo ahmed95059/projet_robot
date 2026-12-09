@@ -1,27 +1,38 @@
-# Projet robot SAM · essai couloir IR + SL
+# Projet robot SAM · essais sur piste à 60 s
 
-## Faire un passage sur la piste
+Dans le mode livré `ESSAI_COULOIR_IR_SL = 1`, le robot démarre en appuyant
+une fois sur le bouton utilisateur et coupe la commande moteur à 60 s au
+plus tard selon l'horloge du MSP430. Une détection de scotch ou d'arrivée
+peut l'arrêter plus tôt. Le chrono continue pendant les pivots.
 
-Le réglage livré `ESSAI_COULOIR_IR_SL = 1` utilise les deux IR latéraux
-(gauche P1.7, droit P1.6) et le suiveur gauche P1.4. L’ultrason peut rester
-débranché. Le suiveur droit peut être activé après réglage de ses références.
-Ce mode s'arrête sur le scotch ou après 5 secondes.
+## Essais sur sol plein
 
-1. Chargez les trois fichiers C et les trois en-têtes dans un projet CCS
-   MSP430G2553. Gardez `ESSAI_MOTEURS_SEUL = 0`.
-2. Préparez un couloir droit sur sol plein, dégagé, avec une bande de scotch
-   blanc en travers pour simuler le bord du trou. Placez les optiques latérales
-   à au moins 4 cm des murs, à portée et tournées vers les parois.
-3. Posez le robot au milieu, face au couloir, près de la bande avec de la
-   distance pour freiner. Lancez le programme, puis appuyez une seule fois
-   sur le bouton utilisateur (P1.3). Le robot corrige son trajet et doit
-   s'arrêter quand le SL détecte le scotch. `cause_arret` vaut alors `TROU`.
-   `FIN_ESSAI` indique l’arrêt au bout des 5 secondes.
+| Essai | Préparation et résultat attendu |
+|---|---|
+| Couloir droit | IR gauche sur P1.7 et droit sur P1.6. Dans un couloir libre, le robot corrige son trajet entre les parois. |
+| Scotch | Suiveur gauche sur P1.4. Posez le scotch sur un sol plein. Avec `DEMI_TOUR_TROU = 0`, le robot s'immobilise et `cause_arret` vaut `TROU`. |
+| Gauche | Activez l'IR avant décrit ci-dessous. Avec l'avant fermé et un passage à gauche, le robot tourne de 90° vers la gauche, puis avance. |
+| Droite | Fermez l'avant et la gauche. Le robot tourne de 90° vers le passage à droite. |
+| Impasse | Fermez l'avant et les deux côtés, en gardant la place pour pivoter. Le robot fait demi-tour et repart. |
+| Demi-tour au scotch | Sur sol plein, vérifiez l'espace de rotation. Réglez la cible codeurs de 180°, puis mettez `DEMI_TOUR_TROU = 1`. Le robot coupe ses moteurs, tourne et repart si le scotch est dégagé. |
+| Temps limite | Sur un parcours continu fermé sans scotch qui peut être parcouru avec vos réglages, vérifiez au chronomètre la coupure de la commande et notez l'instant où le robot est immobile. `cause_arret` vaut `TEMPS`. Un essai avec les roues soulevées et le mode piste permet aussi de vérifier la temporisation. |
 
-Les références SL gauche livrées sont 1014 (sol) et 50 (scotch). Reportez
-dans `config.h` les valeurs déjà relevées si elles sont différentes.
-Les sections suivantes décrivent le mode labyrinthe complet, disponible
-avec `ESSAI_COULOIR_IR_SL = 0` et le SRF05 raccordé.
+Pour les virages sans ultrason, branchez un **troisième GP2D120 à l'avant**.
+Libérez P1.0 de sa LED, alimentez le capteur en 5 V avec une masse commune
+et raccordez sa sortie à **P1.0/A0** après avoir vérifié sa plage de tension.
+Renseignez le seuil ADC `IR_AVANT_SEUIL` correspondant à votre distance de
+freinage, puis activez `IR_AVANT_ACTIF`. Renseignez également les trois
+cibles codeurs `TICKS_*`. La gauche est prioritaire lorsque l'avant est
+bloqué et que les deux sorties sont libres.
+
+Le SL droit et la LDR s'activent dans `config.h` une fois étalonnés. La LDR
+permet d'ajouter un essai d'arrêt dans la zone éclairée. Réinitialisez avant
+chaque passage. Mesurez l'écart entre coupure et immobilisation et, si la
+limite de 60 s s'applique à l'immobilisation, déduisez cet écart du délai
+configuré.
+
+Les sections suivantes décrivent le matériel et le mode avec SRF05,
+disponible avec `ESSAI_COULOIR_IR_SL = 0`.
 
 Programme C pour le **MSP430G2553 avec la SAM Board v3**. Le robot attend le
 bouton utilisateur, avance en suivant le mur gauche et choisit ses virages.

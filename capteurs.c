@@ -5,7 +5,8 @@
 #define TRIG BIT0
 #define ECHO BIT2
 #define ENTREES_ADC (BIT7 | BIT6 | BIT4 | (SL_DROIT_ACTIF ? BIT5 : 0) | \
-                     (LUMIERE_ACTIVE ? BIT1 : 0))
+                     (LUMIERE_ACTIVE ? BIT1 : 0) | \
+                     ((ESSAI_COULOIR_IR_SL && IR_AVANT_ACTIF) ? BIT0 : 0))
 #define PERIODE_US_MS 60u
 #define ATTENTE_ECHO_MS 40u
 
@@ -109,6 +110,9 @@ void capteurs_actualiser(uint16_t maintenant)
     mesures.adc_ok = lire_adc(INCH_7, &mesures.ir_gauche) &&
                      lire_adc(INCH_6, &mesures.ir_droit) &&
                      lire_adc(INCH_4, &mesures.sl_gauche);
+#if ESSAI_COULOIR_IR_SL && IR_AVANT_ACTIF
+    mesures.adc_ok = mesures.adc_ok && lire_adc(INCH_0, &mesures.ir_avant);
+#endif
     mesures.trous = blanc_detecte(mesures.sl_gauche, SL_GAUCHE_SOL, SL_GAUCHE_BLANC);
 #if SL_DROIT_ACTIF
     mesures.adc_ok = mesures.adc_ok && lire_adc(INCH_5, &mesures.sl_droit);

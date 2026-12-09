@@ -20,6 +20,7 @@ static uint8_t course_lancee;
 static uint16_t debut_course, debut_pivot, origine_gauche, origine_droite;
 static uint16_t fin_pivot;
 static uint8_t attendre_echo;
+static uint8_t pivot_trou, scotch_initial;
 static uint8_t gauche_autorisee = 1;
 static uint8_t gauche_vue, droite_vue, avant_bloque;
 static uint16_t gauche_depuis, droite_depuis, bloque_depuis, codeur_ouverture;
@@ -64,10 +65,18 @@ static void faire_pivot(uint16_t maintenant)
     uint8_t droit_fini = (uint16_t)(codeur_droit - origine_droite) >= cible;
     int sens = (etat == GAUCHE) ? -1 : 1;
 
+    if (pivot_trou && (uint16_t)(maintenant - debut_pivot) < PAUSE_FREIN_TROU_MS)
+        return;
+
     if (gauche_fini && droit_fini) {
+        if (pivot_trou && mesures.trous) {
+            arret_final(TROU);
+            return;
+        }
+        pivot_trou = 0;
         arret_robot();
         fin_pivot = maintenant;
-        attendre_echo = 1;
+        attendre_echo = !ESSAI_COULOIR_IR_SL;
         etat = AVANCER;
     } else if ((uint16_t)(maintenant - debut_pivot) >= PIVOT_MAX_MS) {
         arret_final(VIRAGE_BLOQUE);
@@ -75,6 +84,18 @@ static void faire_pivot(uint16_t maintenant)
         commande_moteurs(gauche_fini ? 0 : sens * PWM_VIRAGE,
                          droit_fini ? 0 : -sens * PWM_VIRAGE);
     }
+}
+
+static void traiter_scotch(uint16_t maintenant)
+{
+    if (!ESSAI_COULOIR_IR_SL || !DEMI_TOUR_TROU || etat == DEMI_TOUR) {
+        arret_final(TROU);
+        return;
+    }
+    scotch_initial = mesures.trous;
+    commencer_pivot(DEMI_TOUR, maintenant);
+    if (etat == DEMI_TOUR)
+        pivot_trou = 1;
 }
 
 static void suivre_mur_gauche(void)
@@ -112,6 +133,11 @@ static void naviguer(uint16_t maintenant)
     uint8_t gauche_ouverte, droite_ouverte, axe_aligne;
     uint16_t age_tir = (uint16_t)(maintenant - mesures.date_us);
     uint16_t distance_alignement = TICKS_ALIGNER_GAUCHE;
+    uint16_t seuil_ir_avant = IR_AVANT_SEUIL;
+    uint8_t obstacle_avant = ESSAI_COULOIR_IR_SL ?
+                             mesures.ir_avant >= seuil_ir_avant :
+                             mesures.etat_us == US_DISTANCE &&
+                             mesures.distance_cm <= US_OBSTACLE_CM;
 
     if (attendre_echo && age_tir >= (uint16_t)(maintenant - fin_pivot)) {
         arret_robot();
@@ -140,19 +166,25 @@ static void naviguer(uint16_t maintenant)
                                     OUVERTURE_CONFIRMATION_MS;
     axe_aligne = (uint16_t)(codeur_gauche - codeur_ouverture) >= distance_alignement;
 
-    if (gauche_ouverte && axe_aligne) {
+    if (!ESSAI_COULOIR_IR_SL && gauche_ouverte && axe_aligne) {
         commencer_pivot(GAUCHE, maintenant);
-    } else if (mesures.etat_us == US_DISTANCE && mesures.distance_cm <= US_OBSTACLE_CM) {
+    } else if (obstacle_avant) {
         arret_robot();
         if (!avant_bloque) {
             avant_bloque = 1;
             bloque_depuis = maintenant;
         } else if ((uint16_t)(maintenant - bloque_depuis) >= ATTENTE_OBSTACLE_MS) {
-            commencer_pivot(droite_ouverte ? DROITE : DEMI_TOUR, maintenant);
+            if (ESSAI_COULOIR_IR_SL && gauche_ouverte)
+                commencer_pivot(GAUCHE, maintenant);
+            else
+                commencer_pivot(droite_ouverte ? DROITE : DEMI_TOUR, maintenant);
         }
     } else {
         avant_bloque = 0;
-        suivre_mur_gauche();
+        if (ESSAI_COULOIR_IR_SL)
+            centrer_dans_couloir();
+        else
+            suivre_mur_gauche();
     }
 }
 
@@ -200,20 +232,24 @@ static void traiter_course(uint16_t maintenant)
         arret_final(TEMPS);
     } else if (!mesures.adc_ok) {
         arret_final(CAPTEUR);
-    } else if (mesures.trous) {
-        arret_final(TROU);
     } else if (mesures.arrivee) {
         arret_final(ARRIVEE);
-    } else if (ESSAI_COULOIR_IR_SL) {
-        if ((uint16_t)(maintenant - debut_course) >= COULOIR_MAX_MS)
-            arret_final(FIN_ESSAI);
-        else
-            centrer_dans_couloir();
-    } else if (mesures.etat_us == US_DEFAUT ||
+    } else if (pivot_trou) {
+        if (mesures.trous & ~scotch_initial)
+            arret_final(TROU);
+        else {
+            scotch_initial &= mesures.trous;
+            faire_pivot(maintenant);
+        }
+    } else if (mesures.trous) {
+        traiter_scotch(maintenant);
+    } else if (ESSAI_COULOIR_IR_SL && !IR_AVANT_ACTIF && etat == AVANCER) {
+        centrer_dans_couloir();
+    } else if (!ESSAI_COULOIR_IR_SL && (mesures.etat_us == US_DEFAUT ||
                (mesures.etat_us != US_INCONNU &&
-                (uint16_t)(maintenant - mesures.date_us) >= 125u)) {
+                (uint16_t)(maintenant - mesures.date_us) >= 125u))) {
         arret_final(CAPTEUR);
-    } else if (mesures.etat_us == US_INCONNU) {
+    } else if (!ESSAI_COULOIR_IR_SL && mesures.etat_us == US_INCONNU) {
         arret_robot();
         if ((uint16_t)(maintenant - debut_course) >= 125u)
             arret_final(CAPTEUR);
