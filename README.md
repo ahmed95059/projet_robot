@@ -1,43 +1,35 @@
-# Projet robot SAM · essais sur piste à 60 s
+# Projet robot SAM · version complète 60 s
 
-Dans le mode livré `ESSAI_COULOIR_IR_SL = 1`, le robot démarre en appuyant
-une fois sur le bouton utilisateur et coupe la commande moteur à 60 s au
-plus tard selon l'horloge du MSP430. Une détection de scotch ou d'arrivée
-peut l'arrêter plus tôt. Le chrono continue pendant les pivots.
+Le mode livré utilise **deux IR latéraux, l’ultrason SRF05 frontal, les
+codeurs et le suiveur de ligne gauche**. La polarité d’avance des deux roues
+est inversée d’après l’essai sur le robot. Le départ se fait sur un seul
+appui et la commande moteur se coupe à **60 s** selon l’horloge du MSP430.
 
-## Essais sur sol plein
+Le PWM d’avance passe de **10 à 13 sur 25** (40 % à 52 %). Le robot ralentit
+vers un obstacle à **35 cm** et coupe l’avance vers **22 cm**. Il ralentit
+aussi quand il aborde une ouverture gauche. Ce sont des réglages de départ
+à vérifier à la vitesse réelle sur votre piste.
 
-| Essai | Préparation et résultat attendu |
-|---|---|
-| Couloir droit | IR gauche sur P1.7 et droit sur P1.6. Dans un couloir libre, le robot corrige son trajet entre les parois. |
-| Scotch | Suiveur gauche sur P1.4. Posez le scotch sur un sol plein. Avec `DEMI_TOUR_TROU = 0`, le robot s'immobilise et `cause_arret` vaut `TROU`. |
-| Gauche | Activez l'IR avant décrit ci-dessous. Avec l'avant fermé et un passage à gauche, le robot tourne de 90° vers la gauche, puis avance. |
-| Droite | Fermez l'avant et la gauche. Le robot tourne de 90° vers le passage à droite. |
-| Impasse | Fermez l'avant et les deux côtés, en gardant la place pour pivoter. Le robot fait demi-tour et repart. |
-| Demi-tour au scotch | Sur sol plein, vérifiez l'espace de rotation. Réglez la cible codeurs de 180°, puis mettez `DEMI_TOUR_TROU = 1`. Le robot coupe ses moteurs, tourne et repart si le scotch est dégagé. |
-| Temps limite | Sur un parcours continu fermé sans scotch qui peut être parcouru avec vos réglages, vérifiez au chronomètre la coupure de la commande et notez l'instant où le robot est immobile. `cause_arret` vaut `TEMPS`. Un essai avec les roues soulevées et le mode piste permet aussi de vérifier la temporisation. |
+## Avant de lancer le parcours
 
-Pour les virages sans ultrason, branchez un **troisième GP2D120 à l'avant**.
-Libérez P1.0 de sa LED, alimentez le capteur en 5 V avec une masse commune
-et raccordez sa sortie à **P1.0/A0** après avoir vérifié sa plage de tension.
-Renseignez le seuil ADC `IR_AVANT_SEUIL` correspondant à votre distance de
-freinage, puis activez `IR_AVANT_ACTIF`. Renseignez également les trois
-cibles codeurs `TICKS_*`. La gauche est prioritaire lorsque l'avant est
-bloqué et que les deux sorties sont libres.
-
-Le SL droit et la LDR s'activent dans `config.h` une fois étalonnés. La LDR
-permet d'ajouter un essai d'arrêt dans la zone éclairée. Réinitialisez avant
-chaque passage. Mesurez l'écart entre coupure et immobilisation et, si la
-limite de 60 s s'applique à l'immobilisation, déduisez cet écart du délai
-configuré.
-
-Les sections suivantes décrivent le matériel et le mode avec SRF05,
-disponible avec `ESSAI_COULOIR_IR_SL = 0`.
-
-Programme C pour le **MSP430G2553 avec la SAM Board v3**. Le robot attend le
-bouton utilisateur, avance en suivant le mur gauche et choisit ses virages.
-Le bord du trou, la lumière d’arrivée (si réglée) et le chrono ont priorité sur
-les déplacements. Un arrêt final est mémorisé jusqu’à la réinitialisation.
+1. Rebranchez le **SRF05 en mode 1**. Trigger va sur **P1.0**, Echo sur
+   **P1.2 via adaptation de niveau**. Débranchez tout IR qui occupait P1.0.
+   Gardez les IR latéraux sur P1.7 et P1.6. Dans CCS, le frontal doit donner
+   `mesures.etat_us = US_DISTANCE` face à une cible dans sa plage.
+2. Vérifiez le nouveau sens roues levées. En mode piste, un écho manquant
+   ou périmé déclenche l’arrêt `CAPTEUR`. Le retour de fin de mesure du
+   SRF05 sans cible donne `US_SANS_ECHO`.
+3. Réglez les cibles codeurs `TICKS_*` avant les virages. Vérifiez que le
+   robot s’arrête devant un obstacle et sur du ruban posé sur un sol plein
+   à la nouvelle vitesse. Activez `DEMI_TOUR_TROU` après validation du
+   dégagement sur le même sol plein, si vous voulez reprendre après le pivot.
+4. Le SL droit et la LDR fournissent leurs valeurs brutes dans
+   `mesures.sl_droit` et `mesures.lumiere` dès qu’ils sont raccordés.
+   Entrez vos références dans `config.h`, puis activez `SL_DROIT_ACTIF`
+   et `LUMIERE_ACTIVE` pour qu’ils interviennent dans les décisions.
+5. Mesurez au chronomètre la coupure de la commande et l’immobilisation
+   réelle. Si les roues doivent être déjà immobiles à 60 s, ajustez
+   `COURSE_MAX_MS` en fonction du délai mesuré.
 
 ## Charger dans Code Composer Studio
 
@@ -111,8 +103,8 @@ Faites **Resume → Suspend** pour observer les valeurs pendant les essais à l�
    Une cible de pivot à zéro entraîne `VIRAGE_NON_REGLE` et l’arrêt.
 5. **Arrivée et chrono.** Relevez la LDR dans et hors de la zone éclairée,
    réglez `LUMIERE_SEUIL` et sa polarité, puis activez `LUMIERE_ACTIVE`. Vérifiez
-   l’arrêt dans la zone. La commande de déplacement est coupée à **58 s**
-   dans la version d’essai. Mesurez au chronomètre l’immobilisation réelle
+   l’arrêt dans la zone. La commande de déplacement est coupée à **60 s**
+   selon l’horloge du MSP430. Mesurez au chronomètre l’immobilisation réelle
    (limite du concours **60 s**).
 6. **Piste courte.** Essayez un couloir, une ouverture à gauche, un virage à
    droite, puis une impasse avec de la place pour pivoter. Testez séparément

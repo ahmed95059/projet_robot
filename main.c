@@ -88,7 +88,7 @@ static void faire_pivot(uint16_t maintenant)
 
 static void traiter_scotch(uint16_t maintenant)
 {
-    if (!ESSAI_COULOIR_IR_SL || !DEMI_TOUR_TROU || etat == DEMI_TOUR) {
+    if (!DEMI_TOUR_TROU || etat == DEMI_TOUR) {
         arret_final(TROU);
         return;
     }
@@ -98,18 +98,18 @@ static void traiter_scotch(uint16_t maintenant)
         pivot_trou = 1;
 }
 
-static void suivre_mur_gauche(void)
+static void suivre_mur_gauche(int vitesse)
 {
     uint16_t mesure = mesures.ir_gauche;
 
     if (mesure < IR_OUVERTURE) {
-        avance_robot();
+        commande_moteurs(vitesse, vitesse);
     } else if (mesure > IR_CIBLE_GAUCHE + IR_ZONE_MORTE) {
-        commande_moteurs(PWM_AVANCE + PWM_CORRECTION, PWM_AVANCE - PWM_CORRECTION);
+        commande_moteurs(vitesse + PWM_CORRECTION, vitesse - PWM_CORRECTION);
     } else if (mesure < IR_CIBLE_GAUCHE - IR_ZONE_MORTE) {
-        commande_moteurs(PWM_AVANCE - PWM_CORRECTION, PWM_AVANCE + PWM_CORRECTION);
+        commande_moteurs(vitesse - PWM_CORRECTION, vitesse + PWM_CORRECTION);
     } else {
-        avance_robot();
+        commande_moteurs(vitesse, vitesse);
     }
 }
 
@@ -183,8 +183,11 @@ static void naviguer(uint16_t maintenant)
         avant_bloque = 0;
         if (ESSAI_COULOIR_IR_SL)
             centrer_dans_couloir();
+        else if (gauche_vue || (mesures.etat_us == US_DISTANCE &&
+                               mesures.distance_cm <= US_RALENTIR_CM))
+            suivre_mur_gauche(PWM_APPROCHE);
         else
-            suivre_mur_gauche();
+            suivre_mur_gauche(PWM_AVANCE);
     }
 }
 
@@ -232,19 +235,10 @@ static void traiter_course(uint16_t maintenant)
         arret_final(TEMPS);
     } else if (!mesures.adc_ok) {
         arret_final(CAPTEUR);
+    } else if (mesures.trous && !pivot_trou) {
+        traiter_scotch(maintenant);
     } else if (mesures.arrivee) {
         arret_final(ARRIVEE);
-    } else if (pivot_trou) {
-        if (mesures.trous & ~scotch_initial)
-            arret_final(TROU);
-        else {
-            scotch_initial &= mesures.trous;
-            faire_pivot(maintenant);
-        }
-    } else if (mesures.trous) {
-        traiter_scotch(maintenant);
-    } else if (ESSAI_COULOIR_IR_SL && !IR_AVANT_ACTIF && etat == AVANCER) {
-        centrer_dans_couloir();
     } else if (!ESSAI_COULOIR_IR_SL && (mesures.etat_us == US_DEFAUT ||
                (mesures.etat_us != US_INCONNU &&
                 (uint16_t)(maintenant - mesures.date_us) >= 125u))) {
@@ -253,6 +247,15 @@ static void traiter_course(uint16_t maintenant)
         arret_robot();
         if ((uint16_t)(maintenant - debut_course) >= 125u)
             arret_final(CAPTEUR);
+    } else if (pivot_trou) {
+        if (mesures.trous & ~scotch_initial)
+            arret_final(TROU);
+        else {
+            scotch_initial &= mesures.trous;
+            faire_pivot(maintenant);
+        }
+    } else if (ESSAI_COULOIR_IR_SL && !IR_AVANT_ACTIF && etat == AVANCER) {
+        centrer_dans_couloir();
     } else {
         switch (etat) {
         case REPOS:
