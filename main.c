@@ -1,0 +1,271 @@
+#include <msp430.h>
+#include <stdint.h>
+#include "MOVE_ROBOT.h"
+#include "capteurs.h"
+#include "config.h"
+
+typedef enum { REPOS, AVANCER, GAUCHE, DROITE, DEMI_TOUR } Etat;
+typedef enum {
+    AUCUN, TROU, ARRIVEE, TEMPS, CAPTEUR, VIRAGE_NON_REGLE,
+    VIRAGE_BLOQUE, FIN_ESSAI, HORLOGE
+} Cause;
+
+volatile Etat etat = REPOS;
+volatile Cause cause_arret = AUCUN;
+volatile uint16_t millisecondes;
+
+static volatile uint16_t date_appui;
+static volatile uint8_t appui;
+static uint8_t course_lancee;
+static uint16_t debut_course, debut_pivot, origine_gauche, origine_droite;
+static uint16_t fin_pivot;
+static uint8_t attendre_echo;
+static uint8_t gauche_autorisee = 1;
+static uint8_t gauche_vue, droite_vue, avant_bloque;
+static uint16_t gauche_depuis, droite_depuis, bloque_depuis, codeur_ouverture;
+
+static void arret_final(Cause cause)
+{
+    arret_robot();
+    etat = REPOS;
+    cause_arret = cause;
+}
+
+static uint16_t cible_pivot(Etat direction)
+{
+    switch (direction) {
+    case GAUCHE: return TICKS_GAUCHE_90;
+    case DROITE: return TICKS_DROITE_90;
+    case DEMI_TOUR: return TICKS_DEMI_TOUR;
+    default: return 0;
+    }
+}
+
+static void commencer_pivot(Etat direction, uint16_t maintenant)
+{
+    arret_robot();
+    if (cible_pivot(direction) == 0) {
+        arret_final(VIRAGE_NON_REGLE);
+        return;
+    }
+    origine_gauche = codeur_gauche;
+    origine_droite = codeur_droit;
+    debut_pivot = maintenant;
+    gauche_vue = droite_vue = avant_bloque = 0;
+    if (direction == GAUCHE)
+        gauche_autorisee = 0;
+    etat = direction;
+}
+
+static void faire_pivot(uint16_t maintenant)
+{
+    uint16_t cible = cible_pivot(etat);
+    uint8_t gauche_fini = (uint16_t)(codeur_gauche - origine_gauche) >= cible;
+    uint8_t droit_fini = (uint16_t)(codeur_droit - origine_droite) >= cible;
+    int sens = (etat == GAUCHE) ? -1 : 1;
+
+    if (gauche_fini && droit_fini) {
+        arret_robot();
+        fin_pivot = maintenant;
+        attendre_echo = 1;
+        etat = AVANCER;
+    } else if ((uint16_t)(maintenant - debut_pivot) >= PIVOT_MAX_MS) {
+        arret_final(VIRAGE_BLOQUE);
+    } else {
+        commande_moteurs(gauche_fini ? 0 : sens * PWM_VIRAGE,
+                         droit_fini ? 0 : -sens * PWM_VIRAGE);
+    }
+}
+
+static void suivre_mur_gauche(void)
+{
+    uint16_t mesure = mesures.ir_gauche;
+
+    if (mesure < IR_OUVERTURE) {
+        avance_robot();
+    } else if (mesure > IR_CIBLE_GAUCHE + IR_ZONE_MORTE) {
+        commande_moteurs(PWM_AVANCE + PWM_CORRECTION, PWM_AVANCE - PWM_CORRECTION);
+    } else if (mesure < IR_CIBLE_GAUCHE - IR_ZONE_MORTE) {
+        commande_moteurs(PWM_AVANCE - PWM_CORRECTION, PWM_AVANCE + PWM_CORRECTION);
+    } else {
+        avance_robot();
+    }
+}
+
+static void naviguer(uint16_t maintenant)
+{
+    uint8_t gauche_ouverte, droite_ouverte, axe_aligne;
+    uint16_t age_tir = (uint16_t)(maintenant - mesures.date_us);
+    uint16_t distance_alignement = TICKS_ALIGNER_GAUCHE;
+
+    if (attendre_echo && age_tir >= (uint16_t)(maintenant - fin_pivot)) {
+        arret_robot();
+        return;
+    }
+    attendre_echo = 0;
+
+    if (mesures.ir_gauche >= IR_OUVERTURE) {
+        gauche_vue = 0;
+        gauche_autorisee = 1;
+    } else if (!gauche_vue && gauche_autorisee) {
+        gauche_vue = 1;
+        gauche_depuis = maintenant;
+        codeur_ouverture = codeur_gauche;
+    }
+    if (mesures.ir_droit >= IR_OUVERTURE) {
+        droite_vue = 0;
+    } else if (!droite_vue) {
+        droite_vue = 1;
+        droite_depuis = maintenant;
+    }
+
+    gauche_ouverte = gauche_vue && (uint16_t)(maintenant - gauche_depuis) >=
+                                    OUVERTURE_CONFIRMATION_MS;
+    droite_ouverte = droite_vue && (uint16_t)(maintenant - droite_depuis) >=
+                                    OUVERTURE_CONFIRMATION_MS;
+    axe_aligne = (uint16_t)(codeur_gauche - codeur_ouverture) >= distance_alignement;
+
+    if (gauche_ouverte && axe_aligne) {
+        commencer_pivot(GAUCHE, maintenant);
+    } else if (mesures.etat_us == US_DISTANCE && mesures.distance_cm <= US_OBSTACLE_CM) {
+        arret_robot();
+        if (!avant_bloque) {
+            avant_bloque = 1;
+            bloque_depuis = maintenant;
+        } else if ((uint16_t)(maintenant - bloque_depuis) >= ATTENTE_OBSTACLE_MS) {
+            commencer_pivot(droite_ouverte ? DROITE : DEMI_TOUR, maintenant);
+        }
+    } else {
+        avant_bloque = 0;
+        suivre_mur_gauche();
+    }
+}
+
+static void traiter_depart(uint16_t maintenant)
+{
+    if (!appui || course_lancee || (uint16_t)(maintenant - date_appui) < 20u)
+        return;
+
+    appui = 0;
+    if ((P1IN & BIT3) == 0) {
+        P1IE &= ~BIT3;
+        course_lancee = 1;
+        debut_course = maintenant;
+        etat = AVANCER;
+    }
+}
+
+static void initialiser_temps_et_bouton(void)
+{
+    P1SEL &= ~BIT3;
+    P1SEL2 &= ~BIT3;
+    P1DIR &= ~BIT3;
+    P1OUT |= BIT3;
+    P1REN |= BIT3;
+    P1IES |= BIT3;
+    P1IFG &= ~BIT3;
+    P1IE |= BIT3;
+
+    TA0CCR0 = 1000;
+    TA0CCTL0 = CCIE;
+    TA0CTL = TASSEL_2 | MC_2 | TACLR;
+}
+
+static void traiter_course(uint16_t maintenant)
+{
+    if (ESSAI_MOTEURS_SEUL) {
+        if ((uint16_t)(maintenant - debut_course) >= 1000u)
+            arret_final(FIN_ESSAI);
+        else
+            avance_robot();
+        return;
+    }
+
+    if ((uint16_t)(maintenant - debut_course) >= COURSE_MAX_MS) {
+        arret_final(TEMPS);
+    } else if (!mesures.adc_ok) {
+        arret_final(CAPTEUR);
+    } else if (mesures.trous) {
+        arret_final(TROU);
+    } else if (mesures.arrivee) {
+        arret_final(ARRIVEE);
+    } else if (mesures.etat_us == US_DEFAUT ||
+               (mesures.etat_us != US_INCONNU &&
+                (uint16_t)(maintenant - mesures.date_us) >= 125u)) {
+        arret_final(CAPTEUR);
+    } else if (mesures.etat_us == US_INCONNU) {
+        arret_robot();
+        if ((uint16_t)(maintenant - debut_course) >= 125u)
+            arret_final(CAPTEUR);
+    } else {
+        switch (etat) {
+        case REPOS:
+            arret_robot();
+            break;
+        case AVANCER:
+            naviguer(maintenant);
+            break;
+        case GAUCHE:
+        case DROITE:
+        case DEMI_TOUR:
+            faire_pivot(maintenant);
+            break;
+        }
+    }
+}
+
+int main(void)
+{
+    uint16_t dernier_cycle = 0;
+    uint16_t maintenant;
+
+    WDTCTL = WDTPW | WDTHOLD;
+    init_sens_robot();
+    if (CALBC1_1MHZ == 0xff || CALDCO_1MHZ == 0xff) {
+        arret_final(HORLOGE);
+        for (;;) { }
+    }
+    DCOCTL = 0;
+    BCSCTL1 = CALBC1_1MHZ;
+    DCOCTL = CALDCO_1MHZ;
+    BCSCTL2 = 0;
+
+    config_pwm_moteur();
+    init_codeurs();
+    if (!ESSAI_MOTEURS_SEUL) {
+        capteurs_init();
+        __delay_cycles(120000UL); /* Laisser les IR se stabiliser. */
+    }
+    initialiser_temps_et_bouton();
+    __enable_interrupt();
+
+    for (;;) {
+        maintenant = millisecondes;
+        if ((uint16_t)(maintenant - dernier_cycle) < 5u)
+            continue;
+        dernier_cycle = maintenant;
+        if (!ESSAI_MOTEURS_SEUL)
+            capteurs_actualiser(maintenant);
+
+        traiter_depart(maintenant);
+        if (etat == REPOS)
+            continue;
+
+        traiter_course(maintenant);
+    }
+}
+
+#pragma vector=TIMER0_A0_VECTOR
+__interrupt void interruption_temps(void)
+{
+    TA0CCR0 += 1000u;
+    millisecondes++;
+}
+
+#pragma vector=PORT1_VECTOR
+__interrupt void interruption_depart(void)
+{
+    P1IFG &= ~BIT3;
+    date_appui = millisecondes;
+    appui = 1;
+}

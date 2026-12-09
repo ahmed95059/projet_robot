@@ -1,85 +1,94 @@
 #include <msp430.h>
+#include "MOVE_ROBOT.h"
+#include "config.h"
 
-void confog_pwm_moteur()
+#define PWM_PINS (BIT2 | BIT4)
+#define DIR_PINS (BIT1 | BIT5)
+#define CODEURS (BIT0 | BIT3)
+
+volatile uint16_t codeur_gauche;
+volatile uint16_t codeur_droit;
+
+void init_sens_robot(void)
 {
-    // Configuration de l'horloge à 1 MHz
-    BCSCTL1 = CALBC1_1MHZ;
-    DCOCTL = CALDCO_1MHZ;
+    P2SEL &= ~(PWM_PINS | DIR_PINS);
+    P2SEL2 &= ~(PWM_PINS | DIR_PINS);
+    P2OUT &= ~(PWM_PINS | DIR_PINS);
+    P2DIR |= PWM_PINS | DIR_PINS;
+}
 
-    // Configuration des sorties PWM
-    P2DIR |= BIT2 | BIT4;
-    P2SEL |= BIT2 | BIT4;
-    P2SEL2 &= ~(BIT2 | BIT4);
-
-    // Configuration Timer1_A
+void config_pwm_moteur(void)
+{
     TA1CCR0 = 24;
-
-    // PWM sur TA1.1 et TA1.2
-    TA1CCTL1 = OUTMOD_7;
-    TA1CCTL2 = OUTMOD_7;
-
-    // Rapport cyclique initial : environ 50 %
-    TA1CCR1 = 12;
-    TA1CCR2 = 12;
-
-    // Démarrage Timer1_A
+    arret_robot();
     TA1CTL = TASSEL_2 | ID_2 | MC_1 | TACLR;
+    P2SEL |= PWM_PINS;
 }
 
-void init_sens_robot()
+void init_codeurs(void)
 {
-    // Configuration des broches de direction
-    P2DIR |= BIT1 | BIT5;
-
-    // Sens initial des moteurs
-    P2OUT |= BIT1 | BIT5;
+    P2SEL &= ~CODEURS;
+    P2SEL2 &= ~CODEURS;
+    P2DIR &= ~CODEURS;
+    P2REN &= ~CODEURS;
+    P2IES &= ~CODEURS;        /* Un front montant par impulsion */
+    P2IFG &= ~CODEURS;
+    P2IE |= CODEURS;
 }
 
-void avance_robot()
+void commande_moteurs(int gauche, int droite)
 {
-    P2OUT |= BIT1;
-    P2OUT &= ~BIT5;
+    if (gauche != 0) {
+        if ((gauche > 0) == GAUCHE_AVANT_HAUT)
+            P2OUT |= BIT1;
+        else
+            P2OUT &= ~BIT1;
+    }
+    if (droite != 0) {
+        if ((droite > 0) == DROITE_AVANT_HAUT)
+            P2OUT |= BIT5;
+        else
+            P2OUT &= ~BIT5;
+    }
 
-    TA1CCR1 = TA1CCR1*2;
-    TA1CCR2 = TA1CCR2*2;
+    TA1CCR1 = (gauche < 0) ? (unsigned int)-gauche : (unsigned int)gauche;
+    TA1CCR2 = (droite < 0) ? (unsigned int)-droite : (unsigned int)droite;
+    TA1CCTL1 = gauche ? OUTMOD_7 : OUTMOD_0;
+    TA1CCTL2 = droite ? OUTMOD_7 : OUTMOD_0;
 }
 
-void tourne_gauche_robot()
+void avance_robot(void)
 {
-    P2OUT |= BIT1;
-    P2OUT &= ~BIT5;
-
-    TA1CCR1 = TA1CCR1*2;
-    TA1CCR2 = 0;
-
-
+    commande_moteurs(PWM_AVANCE, PWM_AVANCE);
 }
 
-void tourne_droite_robot()
+void tourne_gauche_robot(void)
 {
-    P2OUT |= BIT1;
-    P2OUT &= ~BIT5;
-
-    TA1CCR1 = 0;
-    TA1CCR2 = 12*2;
+    commande_moteurs(-PWM_VIRAGE, PWM_VIRAGE);
 }
 
-void demi_tour_robot()
+void tourne_droite_robot(void)
 {
-    // Moteur A : marche avant
-    P2OUT |= BIT1;
-
-    // Moteur B : marche arrière
-    P2OUT |= BIT5;
-
-    // Les deux moteurs à pleine puissance
-    TA1CCR1 = 12*2;
-    TA1CCR2 = TA1CCR2*2;
+    commande_moteurs(PWM_VIRAGE, -PWM_VIRAGE);
 }
 
-void arret_robot()
+void demi_tour_robot(void)
 {
-    TA1CCR1 = 0;
-    TA1CCR2 = 0;
+    tourne_droite_robot();
 }
 
+void arret_robot(void)
+{
+    commande_moteurs(0, 0);
+}
+
+#pragma vector=PORT2_VECTOR
+__interrupt void interruption_codeurs(void)
+{
+    unsigned char fronts = P2IFG & CODEURS;
+    P2IFG &= ~fronts;
+    if (fronts & BIT0)
+        codeur_gauche++;
+    if (fronts & BIT3)
+        codeur_droit++;
+}
