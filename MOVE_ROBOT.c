@@ -74,7 +74,7 @@ void tourne_droite_robot(void)
 
 void demi_tour_robot(void)
 {
-    tourne_droite_robot();
+    tourne_gauche_robot();
 }
 
 void arret_robot(void)

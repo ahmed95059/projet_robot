@@ -16,86 +16,17 @@ volatile uint16_t millisecondes;
 
 static volatile uint16_t date_appui;
 static volatile uint8_t appui;
-static uint8_t course_lancee;
+static volatile uint8_t course_lancee;
 static uint16_t debut_course, debut_pivot, origine_gauche, origine_droite;
+static uint8_t pivot_en_cours, bande_quittee, pause_reprise;
 static uint16_t fin_pivot;
-static uint8_t attendre_echo, us_deja_valide;
-static uint8_t pivot_trou, scotch_initial;
-static uint8_t gauche_autorisee = 1;
-static uint8_t gauche_vue, droite_vue, avant_bloque;
-static uint16_t gauche_depuis, droite_depuis, bloque_depuis, codeur_ouverture;
+volatile uint16_t nb_demi_tours;
 
 static void arret_final(Cause cause)
 {
     arret_robot();
     etat = REPOS;
     cause_arret = cause;
-}
-
-static uint16_t cible_pivot(Etat direction)
-{
-    switch (direction) {
-    case GAUCHE: return TICKS_GAUCHE_90;
-    case DROITE: return TICKS_DROITE_90;
-    case DEMI_TOUR: return TICKS_DEMI_TOUR;
-    default: return 0;
-    }
-}
-
-static void commencer_pivot(Etat direction, uint16_t maintenant)
-{
-    arret_robot();
-    if (cible_pivot(direction) == 0) {
-        arret_final(VIRAGE_NON_REGLE);
-        return;
-    }
-    origine_gauche = codeur_gauche;
-    origine_droite = codeur_droit;
-    debut_pivot = maintenant;
-    gauche_vue = droite_vue = avant_bloque = 0;
-    if (direction == GAUCHE)
-        gauche_autorisee = 0;
-    etat = direction;
-}
-
-static void faire_pivot(uint16_t maintenant)
-{
-    uint16_t cible = cible_pivot(etat);
-    uint8_t gauche_fini = (uint16_t)(codeur_gauche - origine_gauche) >= cible;
-    uint8_t droit_fini = (uint16_t)(codeur_droit - origine_droite) >= cible;
-    int sens = (etat == GAUCHE) ? -1 : 1;
-
-    if (pivot_trou && (uint16_t)(maintenant - debut_pivot) < PAUSE_FREIN_TROU_MS)
-        return;
-
-    if (gauche_fini && droit_fini) {
-        if (pivot_trou && mesures.trous) {
-            arret_final(TROU);
-            return;
-        }
-        pivot_trou = 0;
-        arret_robot();
-        fin_pivot = maintenant;
-        attendre_echo = !ESSAI_COULOIR_IR_SL;
-        etat = AVANCER;
-    } else if ((uint16_t)(maintenant - debut_pivot) >= PIVOT_MAX_MS) {
-        arret_final(VIRAGE_BLOQUE);
-    } else {
-        commande_moteurs(gauche_fini ? 0 : sens * PWM_VIRAGE,
-                         droit_fini ? 0 : -sens * PWM_VIRAGE);
-    }
-}
-
-static void traiter_scotch(uint16_t maintenant)
-{
-    if (!DEMI_TOUR_TROU || etat == DEMI_TOUR) {
-        arret_final(TROU);
-        return;
-    }
-    scotch_initial = mesures.trous;
-    commencer_pivot(DEMI_TOUR, maintenant);
-    if (etat == DEMI_TOUR)
-        pivot_trou = 1;
 }
 
 static void suivre_mur_gauche(int vitesse)
@@ -110,85 +41,6 @@ static void suivre_mur_gauche(int vitesse)
         commande_moteurs(vitesse - PWM_CORRECTION, vitesse + PWM_CORRECTION);
     } else {
         commande_moteurs(vitesse, vitesse);
-    }
-}
-
-static void centrer_dans_couloir(void)
-{
-    /* Pour les GP2D120, une valeur plus haute indique un mur plus proche
-       dans la plage de mesure. Accelere la roue du cote du mur proche. */
-    int ecart = (int)mesures.ir_gauche - (int)mesures.ir_droit;
-    int correction = 0;
-
-    if (ecart > (int)IR_ZONE_MORTE)
-        correction = PWM_CORRECTION;
-    else if (ecart < -(int)IR_ZONE_MORTE)
-        correction = -PWM_CORRECTION;
-
-    commande_moteurs(PWM_AVANCE + correction, PWM_AVANCE - correction);
-}
-
-static void naviguer(uint16_t maintenant)
-{
-    uint8_t gauche_ouverte, droite_ouverte, axe_aligne;
-    uint16_t age_tir = (uint16_t)(maintenant - mesures.date_us);
-    uint16_t distance_alignement = TICKS_ALIGNER_GAUCHE;
-    uint16_t seuil_ir_avant = IR_AVANT_SEUIL;
-    uint8_t obstacle_avant = ESSAI_COULOIR_IR_SL ?
-                             mesures.ir_avant >= seuil_ir_avant :
-                             mesures.etat_us == US_DISTANCE &&
-                             mesures.distance_cm <= US_OBSTACLE_CM;
-
-    if (attendre_echo && age_tir >= (uint16_t)(maintenant - fin_pivot)) {
-        arret_robot();
-        return;
-    }
-    attendre_echo = 0;
-
-    if (mesures.ir_gauche >= IR_OUVERTURE) {
-        gauche_vue = 0;
-        gauche_autorisee = 1;
-    } else if (!gauche_vue && gauche_autorisee) {
-        gauche_vue = 1;
-        gauche_depuis = maintenant;
-        codeur_ouverture = codeur_gauche;
-    }
-    if (mesures.ir_droit >= IR_OUVERTURE) {
-        droite_vue = 0;
-    } else if (!droite_vue) {
-        droite_vue = 1;
-        droite_depuis = maintenant;
-    }
-
-    gauche_ouverte = gauche_vue && (uint16_t)(maintenant - gauche_depuis) >=
-                                    OUVERTURE_CONFIRMATION_MS;
-    droite_ouverte = droite_vue && (uint16_t)(maintenant - droite_depuis) >=
-                                    OUVERTURE_CONFIRMATION_MS;
-    axe_aligne = (uint16_t)(codeur_gauche - codeur_ouverture) >= distance_alignement;
-
-    if (!ESSAI_COULOIR_IR_SL && gauche_ouverte && axe_aligne &&
-        cible_pivot(GAUCHE) != 0) {
-        commencer_pivot(GAUCHE, maintenant);
-    } else if (obstacle_avant) {
-        arret_robot();
-        if (!avant_bloque) {
-            avant_bloque = 1;
-            bloque_depuis = maintenant;
-        } else if ((uint16_t)(maintenant - bloque_depuis) >= ATTENTE_OBSTACLE_MS) {
-            if (gauche_ouverte && (ESSAI_COULOIR_IR_SL || axe_aligne))
-                commencer_pivot(GAUCHE, maintenant);
-            else
-                commencer_pivot(droite_ouverte ? DROITE : DEMI_TOUR, maintenant);
-        }
-    } else {
-        avant_bloque = 0;
-        if (ESSAI_COULOIR_IR_SL)
-            centrer_dans_couloir();
-        else if (gauche_vue || (mesures.etat_us == US_DISTANCE &&
-                               mesures.distance_cm <= US_RALENTIR_CM))
-            suivre_mur_gauche(PWM_APPROCHE);
-        else
-            suivre_mur_gauche(PWM_AVANCE);
     }
 }
 
@@ -222,61 +74,77 @@ static void initialiser_temps_et_bouton(void)
     TA0CTL = TASSEL_2 | MC_2 | TACLR;
 }
 
-static void traiter_course(uint16_t maintenant)
+static void demi_tour_bande(uint16_t maintenant)
 {
-    uint16_t duree_course = (uint16_t)(maintenant - debut_course);
-    uint8_t us_valide = (mesures.etat_us == US_DISTANCE ||
-                        mesures.etat_us == US_SANS_ECHO) &&
-                        (uint16_t)(maintenant - mesures.date_us) < 125u;
+    uint16_t duree;
+    uint16_t cible = TICKS_DEMI_TOUR;
+    uint8_t fini_g, fini_d;
 
-    if (ESSAI_MOTEURS_SEUL) {
-        if (duree_course >= 1000u)
-            arret_final(FIN_ESSAI);
-        else
-            avance_robot();
+    /* Ne pas redemarrer un pivot tant que la meme bande reste visible. */
+    if (!mesures.trous)
+        bande_quittee = 1;
+    else if (bande_quittee) {
+        arret_final(TROU);
         return;
     }
 
-    if (us_valide)
-        us_deja_valide = 1;
+    if (!pivot_en_cours) {
+        if ((uint16_t)(maintenant - debut_pivot) < PAUSE_FREIN_TROU_MS)
+            return;
+        pivot_en_cours = 1;
+        debut_pivot = maintenant;
+        origine_gauche = codeur_gauche;
+        origine_droite = codeur_droit;
+    }
+    duree = (uint16_t)(maintenant - debut_pivot);
+    if (duree >= PIVOT_MAX_MS) {
+        arret_final(VIRAGE_BLOQUE);
+        return;
+    }
 
-    if (duree_course >= COURSE_MAX_MS) {
+    if (cible) {
+        fini_g = (uint16_t)(codeur_gauche - origine_gauche) >= cible;
+        fini_d = (uint16_t)(codeur_droit - origine_droite) >= cible;
+    } else {
+        fini_g = fini_d = (duree >= DEMI_TOUR_MS);
+    }
+
+    if (fini_g && fini_d) {
+        arret_robot();
+        if (mesures.trous) {
+            arret_final(TROU);
+            return;
+        }
+        nb_demi_tours++;
+        fin_pivot = maintenant;
+        pause_reprise = 1;
+        etat = AVANCER;
+    } else {
+        /* Pivot gauche sur place, le SL avant gauche s'eloigne de la bande. */
+        commande_moteurs(fini_g ? 0 : -PWM_VIRAGE, fini_d ? 0 : PWM_VIRAGE);
+    }
+}
+
+static void traiter_course(uint16_t maintenant)
+{
+    if ((uint16_t)(maintenant - debut_course) >= COURSE_MAX_MS) {
         arret_final(TEMPS);
     } else if (!mesures.adc_ok) {
         arret_final(CAPTEUR);
-    } else if (mesures.trous && !pivot_trou) {
-        traiter_scotch(maintenant);
-    } else if (mesures.arrivee) {
-        arret_final(ARRIVEE);
-    } else if (!ESSAI_COULOIR_IR_SL && !us_valide) {
-        /* Au depart les roues attendent le premier retour valide du SRF05. */
-        if (us_deja_valide || duree_course >= 250u)
-            arret_final(CAPTEUR);
-        else
-            arret_robot();
-    } else if (pivot_trou) {
-        if (mesures.trous & ~scotch_initial)
+    } else if (etat == DEMI_TOUR) {
+        demi_tour_bande(maintenant);
+    } else if (pause_reprise) {
+        if (mesures.trous)
             arret_final(TROU);
-        else {
-            scotch_initial &= mesures.trous;
-            faire_pivot(maintenant);
-        }
-    } else if (ESSAI_COULOIR_IR_SL && !IR_AVANT_ACTIF && etat == AVANCER) {
-        centrer_dans_couloir();
+        else if ((uint16_t)(maintenant - fin_pivot) >= PAUSE_REPRISE_MS)
+            pause_reprise = 0;
+    } else if (mesures.trous) {
+        arret_robot();
+        debut_pivot = maintenant;
+        pivot_en_cours = bande_quittee = 0;
+        etat = DEMI_TOUR;
     } else {
-        switch (etat) {
-        case REPOS:
-            arret_robot();
-            break;
-        case AVANCER:
-            naviguer(maintenant);
-            break;
-        case GAUCHE:
-        case DROITE:
-        case DEMI_TOUR:
-            faire_pivot(maintenant);
-            break;
-        }
+        suivre_mur_gauche(PWM_AVANCE);
     }
 }
 
@@ -298,10 +166,8 @@ int main(void)
 
     config_pwm_moteur();
     init_codeurs();
-    if (!ESSAI_MOTEURS_SEUL) {
-        capteurs_init();
-        __delay_cycles(120000UL); /* Laisser les IR se stabiliser. */
-    }
+    capteurs_init();
+    __delay_cycles(120000UL);
     initialiser_temps_et_bouton();
     __enable_interrupt();
 
@@ -310,8 +176,7 @@ int main(void)
         if ((uint16_t)(maintenant - dernier_cycle) < 5u)
             continue;
         dernier_cycle = maintenant;
-        if (!ESSAI_MOTEURS_SEUL)
-            capteurs_actualiser(maintenant);
+        capteurs_actualiser();
 
         traiter_depart(maintenant);
         if (etat == REPOS)
