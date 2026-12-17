@@ -7,7 +7,7 @@
 typedef enum { REPOS, AVANCER, GAUCHE, DROITE, DEMI_TOUR } Etat;
 typedef enum {
     AUCUN, TROU, ARRIVEE, TEMPS, CAPTEUR, VIRAGE_NON_REGLE,
-    VIRAGE_BLOQUE, FIN_ESSAI, HORLOGE
+    VIRAGE_BLOQUE, FIN_ESSAI, HORLOGE, PASSAGE_BLOQUE, CALAGE_IR
 } Cause;
 
 volatile Etat etat = REPOS;
@@ -29,19 +29,71 @@ static void arret_final(Cause cause)
     cause_arret = cause;
 }
 
-static void suivre_mur_gauche(int vitesse)
-{
-    uint16_t mesure = mesures.ir_gauche;
+volatile int reference_g, reference_d, ecart_ir, correction;
+volatile uint16_t pivots_ir;
+static uint8_t confirmation, verrou_ir;
+static uint16_t debut_confirmation;
 
-    if (mesure < IR_OUVERTURE) {
-        commande_moteurs(vitesse, vitesse);
-    } else if (mesure > IR_CIBLE_GAUCHE + IR_ZONE_MORTE) {
-        commande_moteurs(vitesse + PWM_CORRECTION, vitesse - PWM_CORRECTION);
-    } else if (mesure < IR_CIBLE_GAUCHE - IR_ZONE_MORTE) {
-        commande_moteurs(vitesse - PWM_CORRECTION, vitesse + PWM_CORRECTION);
-    } else {
-        commande_moteurs(vitesse, vitesse);
+static void lancer_pivot(uint16_t maintenant)
+{
+    arret_robot();
+    confirmation = 0;
+    debut_pivot = maintenant;
+    pivot_en_cours = bande_quittee = 0;
+    etat = DEMI_TOUR;
+}
+
+static void centrer(uint16_t maintenant)
+{
+    int g = (int)mesures.ir_gauche - reference_g;
+    int d = (int)mesures.ir_droit - reference_d;
+    int amplitude;
+    int vitesse = PWM_AVANCE;
+
+    /* Avec deux IR obliques, les deux murs proches peuvent aussi
+       indiquer un obstacle commun. Couper avant de confirmer. */
+    if (g >= IR_PROCHE && d >= IR_PROCHE) {
+        arret_robot();
+        if (verrou_ir) {
+            arret_final(PASSAGE_BLOQUE);
+            return;
+        }
+        if (!confirmation) {
+            confirmation = 1;
+            debut_confirmation = maintenant;
+        } else if ((uint16_t)(maintenant - debut_confirmation) >= CONFIRMATION_MS) {
+            verrou_ir = 1;
+            pivots_ir++;
+            lancer_pivot(maintenant);
+        }
+        return;
     }
+    confirmation = 0;
+    if (g < IR_PROCHE - IR_HYST && d < IR_PROCHE - IR_HYST)
+        verrou_ir = 0;
+
+    /* Une ouverture ne doit pas attirer le robot vers le vide. */
+    if (mesures.mur_g && mesures.mur_d)
+        ecart_ir = g - d;
+    else if (mesures.mur_g && g > 0)
+        ecart_ir = g;
+    else if (mesures.mur_d && d > 0)
+        ecart_ir = -d;
+    else
+        ecart_ir = 0;
+
+    amplitude = ecart_ir < 0 ? -ecart_ir : ecart_ir;
+    correction = 0;
+    if (amplitude > IR_ZONE_MORTE) {
+        correction = 1 + (amplitude - IR_ZONE_MORTE) / 35;
+        if (correction > PWM_CORRECTION)
+            correction = PWM_CORRECTION;
+        if (ecart_ir < 0)
+            correction = -correction;
+    }
+    if (g >= IR_PROCHE || d >= IR_PROCHE)
+        vitesse = 10;
+    commande_moteurs(vitesse + correction, vitesse - correction);
 }
 
 static void traiter_depart(uint16_t maintenant)
@@ -54,6 +106,15 @@ static void traiter_depart(uint16_t maintenant)
         P1IE &= ~BIT3;
         course_lancee = 1;
         debut_course = maintenant;
+        /* Depart centre entre deux murs. */
+        reference_g = mesures.ir_gauche;
+        reference_d = mesures.ir_droit;
+        if (!mesures.adc_ok || reference_g < IR_SEUIL_G ||
+            reference_d < IR_SEUIL_D || reference_g > 1023 - IR_PROCHE ||
+            reference_d > 1023 - IR_PROCHE) {
+            arret_final(CALAGE_IR);
+            return;
+        }
         etat = AVANCER;
     }
 }
@@ -74,7 +135,7 @@ static void initialiser_temps_et_bouton(void)
     TA0CTL = TASSEL_2 | MC_2 | TACLR;
 }
 
-static void demi_tour_bande(uint16_t maintenant)
+static void executer_pivot(uint16_t maintenant)
 {
     uint16_t duree;
     uint16_t cible = TICKS_DEMI_TOUR;
@@ -132,19 +193,16 @@ static void traiter_course(uint16_t maintenant)
     } else if (!mesures.adc_ok) {
         arret_final(CAPTEUR);
     } else if (etat == DEMI_TOUR) {
-        demi_tour_bande(maintenant);
+        executer_pivot(maintenant);
     } else if (pause_reprise) {
         if (mesures.trous)
             arret_final(TROU);
         else if ((uint16_t)(maintenant - fin_pivot) >= PAUSE_REPRISE_MS)
             pause_reprise = 0;
     } else if (mesures.trous) {
-        arret_robot();
-        debut_pivot = maintenant;
-        pivot_en_cours = bande_quittee = 0;
-        etat = DEMI_TOUR;
+        lancer_pivot(maintenant);
     } else {
-        suivre_mur_gauche(PWM_AVANCE);
+        centrer(maintenant);
     }
 }
 

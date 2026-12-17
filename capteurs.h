@@ -4,7 +4,9 @@
 #include <stdint.h>
 
 typedef struct {
-    uint16_t ir_gauche, sl_gauche;
+    uint16_t ir_gauche, ir_droit, sl_gauche;
+    uint16_t brut_g, brut_d;
+    uint8_t mur_g, mur_d;
     uint8_t adc_ok, trous;
 } Mesures;
 
