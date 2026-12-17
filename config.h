@@ -3,7 +3,7 @@
 
 /* Reglages de piste. Les seuils IR et US sont des points de depart. */
 #define ESSAI_MOTEURS_SEUL 0     /* 1 = avance 1 s, roues soulevees */
-#define ESSAI_COULOIR_IR_SL 0   /* 1 = piste IR et SL sans ultrason */
+#define ESSAI_COULOIR_IR_SL 1   /* 1 = piste IR et SL sans ultrason */
 #define IR_AVANT_ACTIF 0         /* 1 = troisieme IR sur P1.0, virages sans US */
 #define IR_AVANT_SEUIL 0u        /* Mesurer a la distance de freinage */
 #define DEMI_TOUR_TROU 0         /* Activer apres un essai d'arret au scotch */
