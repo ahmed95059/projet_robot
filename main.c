@@ -19,7 +19,7 @@ static volatile uint8_t appui;
 static uint8_t course_lancee;
 static uint16_t debut_course, debut_pivot, origine_gauche, origine_droite;
 static uint16_t fin_pivot;
-static uint8_t attendre_echo;
+static uint8_t attendre_echo, us_deja_valide;
 static uint8_t pivot_trou, scotch_initial;
 static uint8_t gauche_autorisee = 1;
 static uint8_t gauche_vue, droite_vue, avant_bloque;
@@ -166,7 +166,8 @@ static void naviguer(uint16_t maintenant)
                                     OUVERTURE_CONFIRMATION_MS;
     axe_aligne = (uint16_t)(codeur_gauche - codeur_ouverture) >= distance_alignement;
 
-    if (!ESSAI_COULOIR_IR_SL && gauche_ouverte && axe_aligne) {
+    if (!ESSAI_COULOIR_IR_SL && gauche_ouverte && axe_aligne &&
+        cible_pivot(GAUCHE) != 0) {
         commencer_pivot(GAUCHE, maintenant);
     } else if (obstacle_avant) {
         arret_robot();
@@ -174,7 +175,7 @@ static void naviguer(uint16_t maintenant)
             avant_bloque = 1;
             bloque_depuis = maintenant;
         } else if ((uint16_t)(maintenant - bloque_depuis) >= ATTENTE_OBSTACLE_MS) {
-            if (ESSAI_COULOIR_IR_SL && gauche_ouverte)
+            if (gauche_ouverte && (ESSAI_COULOIR_IR_SL || axe_aligne))
                 commencer_pivot(GAUCHE, maintenant);
             else
                 commencer_pivot(droite_ouverte ? DROITE : DEMI_TOUR, maintenant);
@@ -223,15 +224,23 @@ static void initialiser_temps_et_bouton(void)
 
 static void traiter_course(uint16_t maintenant)
 {
+    uint16_t duree_course = (uint16_t)(maintenant - debut_course);
+    uint8_t us_valide = (mesures.etat_us == US_DISTANCE ||
+                        mesures.etat_us == US_SANS_ECHO) &&
+                        (uint16_t)(maintenant - mesures.date_us) < 125u;
+
     if (ESSAI_MOTEURS_SEUL) {
-        if ((uint16_t)(maintenant - debut_course) >= 1000u)
+        if (duree_course >= 1000u)
             arret_final(FIN_ESSAI);
         else
             avance_robot();
         return;
     }
 
-    if ((uint16_t)(maintenant - debut_course) >= COURSE_MAX_MS) {
+    if (us_valide)
+        us_deja_valide = 1;
+
+    if (duree_course >= COURSE_MAX_MS) {
         arret_final(TEMPS);
     } else if (!mesures.adc_ok) {
         arret_final(CAPTEUR);
@@ -239,14 +248,12 @@ static void traiter_course(uint16_t maintenant)
         traiter_scotch(maintenant);
     } else if (mesures.arrivee) {
         arret_final(ARRIVEE);
-    } else if (!ESSAI_COULOIR_IR_SL && (mesures.etat_us == US_DEFAUT ||
-               (mesures.etat_us != US_INCONNU &&
-                (uint16_t)(maintenant - mesures.date_us) >= 125u))) {
-        arret_final(CAPTEUR);
-    } else if (!ESSAI_COULOIR_IR_SL && mesures.etat_us == US_INCONNU) {
-        arret_robot();
-        if ((uint16_t)(maintenant - debut_course) >= 125u)
+    } else if (!ESSAI_COULOIR_IR_SL && !us_valide) {
+        /* Au depart les roues attendent le premier retour valide du SRF05. */
+        if (us_deja_valide || duree_course >= 250u)
             arret_final(CAPTEUR);
+        else
+            arret_robot();
     } else if (pivot_trou) {
         if (mesures.trous & ~scotch_initial)
             arret_final(TROU);

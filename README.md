@@ -31,6 +31,22 @@ aussi quand il aborde une ouverture gauche. Ce sont des réglages de départ
    réelle. Si les roues doivent être déjà immobiles à 60 s, ajustez
    `COURSE_MAX_MS` en fonction du délai mesuré.
 
+## Si le robot s’arrête dès le départ
+
+Dans CCS, ajoutez `etat`, `cause_arret`, `mesures.adc_ok`,
+`mesures.etat_us` et `mesures.distance_cm` à **Expressions**.
+Après le symptôme, utilisez **Suspend** et relevez ces valeurs.
+
+| Valeur | Action |
+|---|---|
+| `REPOS`, `AUCUN` | Vérifiez que le programme tourne et appuyez sur le bouton utilisateur après l’initialisation. |
+| `CAPTEUR` | Si `adc_ok` vaut 0, lisez les mesures ADC. Si l’ADC est valide, vérifiez le SRF05 et son Echo. Les roues attendent jusqu’à 250 ms au départ pour le premier retour valide. |
+| `VIRAGE_NON_REGLE` | Renseignez la cible codeurs du virage demandé. Avec l’avant libre, une ouverture gauche laisse avancer le robot tant que son pivot gauche est à zéro. |
+| `TROU` | Comparez le niveau brut du suiveur sur le sol et le scotch, puis vérifiez les références correspondantes. |
+
+Sur le banc, `ESSAI_MOTEURS_SEUL = 1` commande les roues soulevées
+pendant une seconde après S2. Repassez ensuite à 0 pour l’essai sur piste.
+
 ## Charger dans Code Composer Studio
 
 Créez un projet vide pour **MSP430G2553** avec le compilateur TI MSP430.
